@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APK_NAME: Study-Tracker-v1.0.0-arm64-v8a.apk
-  RELEASE_TAG: v1.0.0
+  APK_NAME: Study-Tracker-v7.0.0-arm64-v8a.apk
+  RELEASE_TAG: v7.0.0
 
 jobs:
   build:
@@ -38,7 +38,9 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Restore debug.keystore
+      # ⚠️ একই সাইনিং কী (keystore/debug.keystore.b64) প্রতিটি ভার্সনে ব্যবহার হয় —
+      # তাই v6.0.0 ব্যবহারকারীরা আনইনস্টল না করেই v7.0.0 আপডেট করতে পারবে।
+      - name: Restore debug.keystore (same signing key for all versions)
         run: |
           if [ -f keystore/debug.keystore.b64 ]; then
             base64 -d keystore/debug.keystore.b64 > debug.keystore
@@ -101,7 +103,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: StudyTracker-debug-apk
+          name: StudyTracker-v7.0.0-apk
           path: out/*.apk
           if-no-files-found: error
 
@@ -110,24 +112,40 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Study Tracker v1.0.0 (arm64-v8a)
+          name: Study Tracker v7.0.0 (arm64-v8a)
           body: |
-            **Study Tracker** — HSC Study Reminder & Lecture Tracker with in-app YouTube player + yt-dlp downloader.
+            **Study Tracker v7.0.0** — HSC Study Reminder & Lecture Tracker (in-app YouTube player + yt-dlp downloader)।
 
             | | |
             |---|---|
-            | Version | 1.0 (versionCode 1) |
+            | Version | 7.0.0 (versionCode 7) |
+            | Package | `com.aistudio.studytracker.kzrm` |
             | ABI | arm64-v8a |
             | Min Android | 7.0 (API 24) |
             | Target / Compile SDK | 36 |
-            | Signing | debug keystore (sideload only) |
+            | Signing | একই debug keystore (v6.0.0 এর মতো) — আপডেট ইনস্টল হবে |
             | Commit | `${{ github.sha }}` |
             | Build | #${{ github.run_number }} — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} |
 
-            ### ইনস্টল করার নিয়ম
+            ### ✨ v7.0.0-এ নতুন যা আছে
+            - 🎬 **অনলাইন YouTube প্লেয়ার** — অ্যাপের ভেতরেই YouTube ভিডিও সরাসরি চালু (HLS স্ট্রিম সাপোর্টসহ)
+            - 📝 **ভিডিও নোট প্যানেল** — ভিডিও দেখার সময় নোট লেখা ও সেভ
+            - 🕘 **Recent (সাম্প্রতিক) মেনু** — শেয়ার করা ভিডিওর ইতিহাস, সর্বশেষটি সবার উপরে
+            - ⬇️ **ব্যাকগ্রাউন্ড ডাউনলোড** — Foreground Service + নোটিফিকেশন; অ্যাপ বন্ধ হলেও ডাউনলোড চলতে থাকে
+            - 🔗 **Share বাটন** — YouTube / Facebook / Instagram / Telegram থেকে সরাসরি লিঙ্ক শেয়ার করে এই অ্যাপে পাঠানো যায়
+            - 🧭 **বটম নেভিগেশন বার** — Home / Analytics / Download / History / Settings
+            - 🎛️ **প্লেয়ার কন্ট্রোল ওভারলে** — ব্রাইটনেস কন্ট্রোলসহ নতুন প্লেয়ার নিয়ন্ত্রণ
+            - 🖼️ **PDF গ্যালারি সেভ** — PDF পৃষ্ঠা গ্যালারিতে সেভ করা যায়
+            - 🔤 **Kalpurush বাংলা ফন্ট** — সুন্দর বাংলা টাইপোগ্রাফি
+            - 📚 সাবজেক্ট/অধ্যায়/লেকচার ট্র্যাকিংয়ে উন্নতি (ডাউনলোড সঠিক লেকচারে সেভ হয়)
+
+            ### 🔄 v6.0.0 থেকে আপডেট (আনইনস্টল লাগবে না)
+            v7.0.0 একই Package ID ও একই সাইনিং কী দিয়ে সাইন করা — তাই:
             1. নিচের `.apk` ফাইলটি ডাউনলোড করুন।
-            2. ফোনে "Unknown sources / Install unknown apps" অনুমতি দিন।
-            3. APK খুলে Install চাপুন। (Play Store-এ প্রকাশের জন্য নয় — এটি debug-signed)
+            2. ফোনে "Unknown sources / Install unknown apps" অনুমতি দিন (প্রথমবার)।
+            3. APK খুলে **Install** চাপুন — v6.0.0-এর ওপরেই আপডেট হয়ে যাবে, আপনার ডেটা ও ডাউনলোড করা ভিডিও অক্ষত থাকবে।
+
+            > ⚠️ শুধুমাত্র arm64-v8a (64-bit) Android ফোনে চলবে। Play Store-এ প্রকাশের জন্য নয় — এটি sideload APK।
           files: out/*.apk
           fail_on_unmatched_files: true
           make_latest: true
@@ -138,7 +156,7 @@ jobs:
         if: success()
         run: |
           {
-            echo "### ✅ APK তৈরি হয়েছে"
+            echo "### ✅ APK v7.0.0 তৈরি হয়েছে"
             echo ""
             echo '```'
             sha256sum "out/$APK_NAME"
