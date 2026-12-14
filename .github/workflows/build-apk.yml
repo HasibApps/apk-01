@@ -82,7 +82,7 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           echo "build-tools: $BT"
-          INFO=$("$BT/aapt2" dump badging "$APK" | grep -E "^package:|^versionCode=|^versionName=|^sdkVersion|^targetSdkVersion|^application-label:|^native-code" )
+          INFO=$("$BT/aapt2" dump badging "$APK" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-label:|^native-code" )
           SIG=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 | head -8)
           SO=$(unzip -l "$APK" | grep -oE "lib/[^/]+/" | cut -d/ -f2 | sort -u | tr '\n' ' ')
           note() { printf '::notice title=APK verified::%s\n' "$(printf '%s' "$1" | sed ':a;N;$!ba;s/\n/%0A/g')"; }
@@ -90,10 +90,10 @@ jobs:
           note "libs: $SO"
           note "$SIG"
 
-          # v9.0.0 হিসেবে versionCode/versionName ঠিক আছে কিনা যাচাই
-          grep -q '^package:com\.aistudio\.studytracker\.kzrm$' <<<"$INFO" || { echo "::error::Unexpected package name"; exit 1; }
-          grep -q '^versionCode=9$' <<<"$INFO" || { echo "::error::versionCode is not 9"; exit 1; }
-          grep -q '^versionName=9\.0\.0$' <<<"$INFO" || { echo "::error::versionName is not 9.0.0"; exit 1; }
+          # v9.0.0 হিসেবে package/versionCode/versionName ঠিক আছে কিনা যাচাই
+          grep -q "name='com\.aistudio\.studytracker\.kzrm'" <<<"$INFO" || { echo "::error::Unexpected package name"; exit 1; }
+          grep -q "versionCode='9'" <<<"$INFO" || { echo "::error::versionCode is not 9"; exit 1; }
+          grep -q "versionName='9\.0\.0'" <<<"$INFO" || { echo "::error::versionName is not 9.0.0"; exit 1; }
 
           # সাইনিং কী ভেরিফিকেশন: APK-এর signer certificate SHA-256 কীটোস্টোরের certificate-এর সমান হতে হবে।
           KEY_SHA=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -oE '[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
