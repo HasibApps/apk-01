@@ -57,7 +57,7 @@ https://github.com/HasibApps/apk-01/releases/download/v9.0.0/Study-Tracker-v9.0.
 | **ABI** | `arm64-v8a` — শুধুমাত্র 64-bit Android ফোন |
 | **Min Android** | 7.0 (API 24) |
 | **Target / Compile SDK** | 36 |
-| **APK সাইজ** | প্রায় 62 MB |
+| **APK সাইজ** | প্রায় 61.6 MB |
 | **সাইনিং** | debug keystore (sideload APK) |
 | **Signer certificate SHA-256** | `f8b9e93c42b6777f6e26c88466b1ed5290a4ac9bea08dee8466be8b7e8e41368` |
 | **Build** | [GitHub Actions](https://github.com/HasibApps/apk-01/actions/workflows/build-apk.yml) |
