@@ -41,9 +41,10 @@ https://github.com/HasibApps/apk-01/releases/download/v8.0.0/Study-Tracker-v8.0.
 | **ABI** | arm64-v8a (শুধুমাত্র 64-bit Android ফোন) |
 | **Min Android** | 7.0 (API 24) |
 | **Target / Compile SDK** | 36 |
-| **সাইজ** | ~61 MB (yt-dlp + Python + FFmpeg ইঞ্জিনসহ) |
+| **সাইজ** | 61,591,122 bytes (প্রায় 61 MB; yt-dlp + Python + FFmpeg ইঞ্জিনসহ) |
 | **সাইনিং** | একই debug keystore (v7.0.0-এর সাথে একই কী) |
 | **Signer certificate SHA-256** | `f8b9e93c42b6777f6e26c88466b1ed5290a4ac9bea08dee8466be8b7e8e41368` |
+| **APK SHA-256** | `a3fb3393f6b92f22d8dae1170f425767c9c75e9903a5090f01a9864e3874165f` |
 | **রিলিজ** | [v8.0.0](https://github.com/HasibApps/apk-01/releases/tag/v8.0.0) |
 
 ---
