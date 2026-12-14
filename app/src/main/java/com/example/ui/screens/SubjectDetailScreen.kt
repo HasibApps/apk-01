@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -107,6 +108,7 @@ fun SubjectDetailScreen(
     onDeleteAllLectures: (subjectId: String) -> Unit,
     onDeleteLecture: (subjectId: String, lectureId: Int) -> Unit,
     onSaveNotes: (subjectId: String, notes: String) -> Unit,
+    onDeleteDownloadedVideo: (subjectId: String, lectureId: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val activePaper = subject.papers.getOrNull(subject.activePaperIndex) ?: subject.papers.firstOrNull()
@@ -123,6 +125,8 @@ fun SubjectDetailScreen(
     var showDeleteAllLecturesDialog by remember { mutableStateOf(false) }
     var showNotesDialog by remember { mutableStateOf(false) }
     var lectureToEditOrDelete by remember { mutableStateOf<Lecture?>(null) }
+    // মেনু থেকে "ভিডিও ডাউনলোড" চাপা লেকচারের আইডি (ডায়ালগ খুলতে)
+    var lectureIdToDownload by remember { mutableStateOf<Int?>(null) }
 
     // Helper to guard actions with password "hasib99"
     fun executeProtectedAction(actionName: String, onExecute: () -> Unit) {
@@ -536,11 +540,47 @@ fun SubjectDetailScreen(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (allLectures.isEmpty()) "কোন লেকচার পাওয়া যায়নি।" else "অনুসন্ধানে কোন লেকচার পাওয়া যায়নি।",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
-                )
+                if (allLectures.isEmpty()) {
+                    // এই অধ্যায়ে এখনো কোনো লেকচার/ক্লাস যোগ হয়নি
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = EmeraldBrand.copy(alpha = 0.12f),
+                            modifier = Modifier.size(84.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.VideoLibrary,
+                                    contentDescription = null,
+                                    tint = EmeraldBrand,
+                                    modifier = Modifier.size(42.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "এই অধ্যায় কোন ক্লাসে add হয়নি",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "উপরের \"স্মার্ট লিঙ্ক ম্যাপিং\" বাটন দিয়ে ভিডিও লিংক যোগ করলে লেকচারগুলো এখানে দেখা যাবে।",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "অনুসন্ধানে কোন লেকচার পাওয়া যায়নি।",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -567,11 +607,33 @@ fun SubjectDetailScreen(
                         },
                         onLongClick = {
                             lectureToEditOrDelete = lecture
+                        },
+                        onDownloadVideo = {
+                            lectureIdToDownload = lecture.id
                         }
                     )
                 }
             }
         }
+    }
+
+    // ⋮ মেনু → ভিডিও ডাউনলোড (ব্যাকগ্রাউন্ডে চলে, নোটিফিকেশনে % / MB দেখায়)
+    val dlLecture = lectureIdToDownload?.let { id -> activeChapter?.lectures?.firstOrNull { it.id == id } }
+    if (dlLecture != null) {
+        com.example.ui.components.DownloadDialog(
+            lecture = dlLecture,
+            subjectId = subject.id,
+            subjectName = subject.name,
+            chapterName = activeChapter?.name ?: "",
+            onDismiss = { lectureIdToDownload = null },
+            onPlayOffline = {
+                lectureIdToDownload = null
+                onPlayLecture(subject.id, subject.name, activeChapter?.name ?: "", dlLecture)
+            },
+            onDeleteVideo = {
+                onDeleteDownloadedVideo(subject.id, dlLecture.id)
+            }
+        )
     }
 
     // Long Press: Edit Title and Delete Single Lecture Dialog (Requirement 2)

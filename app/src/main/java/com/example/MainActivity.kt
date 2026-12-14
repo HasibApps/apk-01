@@ -1,6 +1,11 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -29,10 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.example.model.ThemeMode
 import com.example.ui.StudyViewModel
+import com.example.ui.components.AccountMenuDialog
+import com.example.ui.components.AppBottomBar
 import com.example.ui.components.BackupDialog
+import com.example.ui.components.BottomMenu
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.VideoPlayerView
 import com.example.ui.screens.DetailedAnalyticsScreen
+import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SubjectDetailScreen
 import com.example.ui.theme.MyApplicationTheme
@@ -43,6 +52,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestNeededPermissions()
+
+        handleShareIntent(intent)
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
@@ -56,6 +68,35 @@ class MainActivity : ComponentActivity() {
                 StudyTrackerApp(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /** অন্য অ্যাপ (YouTube/Facebook/Instagram/Telegram...) থেকে Share করা লিঙ্ক গ্রহণ */
+    private fun handleShareIntent(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT) ?: return
+        intent.action = null // রোটেশন/রিক্রিয়েটে দ্বিতীয়বার না চলার জন্য
+        viewModel.handleSharedText(text)
+    }
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+
+    /** ডাউনলোড নোটিফিকেশন (Android 13+) ও PDF পৃষ্ঠা সেভ (Android 9 ও নিচে) এর অনুমতি */
+    private fun requestNeededPermissions() {
+        val needed = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (needed.isNotEmpty()) permissionLauncher.launch(needed.toTypedArray())
     }
 }
 
@@ -71,8 +112,25 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
 
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showRecentDialog by remember { mutableStateOf(false) }
+    val recentVideos by viewModel.recent.collectAsState()
     var showSplashScreen by remember { mutableStateOf(true) }
     var showDetailedAnalytics by remember { mutableStateOf(false) }
+    // ফুল-স্ক্রিন "ডাউনলোড" পেজ (নিচের মেনুর ডাউনলোড বাটন)
+    var showDownloadsScreen by remember { mutableStateOf(false) }
+    var showAccountMenu by remember { mutableStateOf(false) }
+    val profiles by viewModel.profiles.collectAsState()
+    val activeProfileId by viewModel.activeProfileId.collectAsState()
+    var settingsInitialTab by remember { mutableStateOf(0) }
+    // true = ভিডিও ফ্লোটিং মিনি-প্লেয়ারে (নিচের স্ক্রিন ব্যবহার করা যায়, ভিডিও চলতেই থাকে)
+    var isPlayerMinimized by remember { mutableStateOf(false) }
+    // নতুন লেকচার/ভিডিও চালালে আবার ফুল প্লেয়ারে; প্লেয়ার বন্ধ হলে মিনি অবস্থা রিসেট
+    LaunchedEffect(activePlayingLecture?.subjectId, activePlayingLecture?.chapterName, activePlayingLecture?.lecture?.id) {
+        isPlayerMinimized = false
+    }
+    LaunchedEffect(activePlayingLecture == null) {
+        if (activePlayingLecture == null) isPlayerMinimized = false
+    }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1200)
@@ -89,11 +147,14 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
     }
 
     // System Back Press handling
-    BackHandler(enabled = showDetailedAnalytics || activePlayingLecture != null || activeSubjectId != null) {
+    BackHandler(enabled = showDetailedAnalytics || showDownloadsScreen || (activePlayingLecture != null && !isPlayerMinimized) || activeSubjectId != null) {
         if (showDetailedAnalytics) {
             showDetailedAnalytics = false
-        } else if (activePlayingLecture != null) {
-            viewModel.closePlayer()
+        } else if (showDownloadsScreen && !(activePlayingLecture != null && !isPlayerMinimized)) {
+            showDownloadsScreen = false
+        } else if (activePlayingLecture != null && !isPlayerMinimized) {
+            // Back = YouTube এর মতো মিনি-প্লেয়ারে নামানো (✕ চাপলে বন্ধ হয়)
+            isPlayerMinimized = true
         } else if (activeSubjectId != null) {
             viewModel.backToHome()
         }
@@ -102,8 +163,55 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
     val activeSubject = subjects.firstOrNull { it.id == activeSubjectId }
 
     androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        val playerExpanded = activePlayingLecture != null && !isPlayerMinimized
+        // ৫টি মেনু বাটন হোম, প্রোগ্রেস ও ডাউনলোড — তিন পেজেই দেখা যাবে
+        val showBottomBar = !playerExpanded && activeSubject == null
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            bottomBar = {
+                if (showBottomBar) {
+                    AppBottomBar(
+                        selected = when {
+                            showRecentDialog -> BottomMenu.RECENT
+                            showSettingsDialog || showBackupDialog -> BottomMenu.SETTINGS
+                            showDetailedAnalytics -> BottomMenu.PROGRESS
+                            showDownloadsScreen -> BottomMenu.DOWNLOADS
+                            else -> BottomMenu.HOME
+                        },
+                        onSelect = { menu ->
+                            showSettingsDialog = false; showBackupDialog = false; showRecentDialog = false
+                            when (menu) {
+                                BottomMenu.HOME -> { showDetailedAnalytics = false; showDownloadsScreen = false }
+                                BottomMenu.PROGRESS -> { showDownloadsScreen = false; showDetailedAnalytics = true }
+                                BottomMenu.DOWNLOADS -> { showDetailedAnalytics = false; showDownloadsScreen = true }
+                                BottomMenu.RECENT -> showRecentDialog = true
+                                BottomMenu.SETTINGS -> { settingsInitialTab = 0; showSettingsDialog = true }
+                            }
+                        }
+                    )
+                }
+            }
+        ) { innerPadding ->
             when {
+                // Downloads: ফুল-স্ক্রিন পেজ, শুধু ডাউনলোড করা ভিডিও
+                showDownloadsScreen && !showDetailedAnalytics -> {
+                    val downloads = remember(subjects) { viewModel.getAllDownloads() }
+                    DownloadsScreen(
+                        downloads = downloads,
+                        onPlay = { item ->
+                            viewModel.playLecture(item.subjectId, item.subjectName, item.chapterName, item.lecture)
+                        },
+                        onDelete = { item ->
+                            viewModel.deleteDownloadedVideo(item.subjectId, item.chapterName, item.lecture.id)
+                        },
+                        onDeleteAll = {
+                            val n = viewModel.deleteAllDownloadedVideos()
+                            Toast.makeText(context, "$n টি ডাউনলোড মুছে ফেলা হয়েছে", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+
                 // Screen 0: Detailed Analytics View (Requirement 2)
                 showDetailedAnalytics -> {
                     DetailedAnalyticsScreen(
@@ -115,42 +223,6 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
                             showDetailedAnalytics = false
                         },
                         onBack = { showDetailedAnalytics = false },
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
-
-                // Screen 1: Active In-App Video Player
-                activePlayingLecture != null -> {
-                    VideoPlayerView(
-                        state = activePlayingLecture!!,
-                        isAdminUnlocked = isAdminUnlocked,
-                        onVerifyAdminPassword = { viewModel.verifyAdminPassword(it) },
-                        onClose = { viewModel.closePlayer() },
-                        onToggleComplete = {
-                            val state = activePlayingLecture!!
-                            viewModel.toggleCompleted(state.subjectId, state.lecture.id)
-                        },
-                        onToggleFavorite = {
-                            val state = activePlayingLecture!!
-                            viewModel.toggleFavorite(state.subjectId, state.lecture.id)
-                        },
-                        onUpdateLecture = { title, videoLink, sheetLink ->
-                            val state = activePlayingLecture!!
-                            viewModel.updateLecture(state.subjectId, state.lecture.id, title, videoLink, sheetLink)
-                        },
-                        onPlayPreviousLecture = { viewModel.playPreviousLecture() },
-                        onPlayNextLecture = { viewModel.playNextLecture() },
-                        onUpdateDownloadedVideo = { path ->
-                            val state = activePlayingLecture!!
-                            viewModel.updateDownloadedVideo(state.subjectId, state.lecture.id, path)
-                        },
-                        onSaveDownloadedVideoFor = { subjectId, lectureId, path ->
-                            viewModel.updateDownloadedVideo(subjectId, lectureId, path)
-                        },
-                        onDeleteDownloadedVideo = {
-                            val state = activePlayingLecture!!
-                            viewModel.removeDownloadedVideo(state.subjectId, state.lecture.id)
-                        },
                         modifier = Modifier.padding(innerPadding)
                     )
                 }
@@ -207,6 +279,9 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
                         onSaveNotes = { subId, notes ->
                             viewModel.saveNotes(subId, notes)
                         },
+                        onDeleteDownloadedVideo = { subId, lecId ->
+                            viewModel.removeDownloadedVideo(subId, lecId)
+                        },
                         modifier = Modifier.padding(innerPadding)
                     )
                 }
@@ -219,16 +294,71 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
                     onOpenSettings = { showSettingsDialog = true },
                     onOpenBackup = { showBackupDialog = true },
                     onOpenDetailedAnalytics = { showDetailedAnalytics = true },
+                    activeProfileName = profiles.firstOrNull { it.id == activeProfileId }?.name.orEmpty(),
+                    onOpenAccount = { showAccountMenu = true },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
         }
+
+        // ▶ ভিডিও প্লেয়ার — Scaffold এর বাইরে স্থায়ী লেয়ার।
+        //   ফুল প্লেয়ার ↔ ফ্লোটিং মিনি-প্লেয়ার বদলালেও একই composable থাকে, তাই ভিডিও রিলোড হয় না।
+        //   (বিশ্লেষণ স্ক্রিন খোলা থাকলে প্লেয়ার চালু হয় না, আগের মতোই)
+        val playing = activePlayingLecture
+        if (playing != null) {
+            VideoPlayerView(
+                state = playing,
+                isAdminUnlocked = isAdminUnlocked,
+                onVerifyAdminPassword = { viewModel.verifyAdminPassword(it) },
+                onClose = { viewModel.closePlayer() },
+                onToggleComplete = { viewModel.toggleCompleted(playing.subjectId, playing.lecture.id) },
+                onToggleFavorite = { viewModel.toggleFavorite(playing.subjectId, playing.lecture.id) },
+                onUpdateLecture = { title, videoLink, sheetLink ->
+                    viewModel.updateLecture(playing.subjectId, playing.lecture.id, title, videoLink, sheetLink)
+                },
+                onPlayPreviousLecture = { viewModel.playPreviousLecture() },
+                onPlayNextLecture = { viewModel.playNextLecture() },
+                onUpdateDownloadedVideo = { path ->
+                    viewModel.updateDownloadedVideo(playing.subjectId, playing.lecture.id, path)
+                },
+                onSaveDownloadedVideoFor = { subjectId, lectureId, path ->
+                    viewModel.updateDownloadedVideo(subjectId, lectureId, path)
+                },
+                onDeleteDownloadedVideo = {
+                    viewModel.removeDownloadedVideo(playing.subjectId, playing.lecture.id)
+                },
+                onSaveVideoNote = { html ->
+                    viewModel.saveVideoNote(playing.subjectId, playing.chapterName, playing.lecture.id, html)
+                },
+                isMinimized = isPlayerMinimized,
+                onMinimize = { isPlayerMinimized = true },
+                onExpand = { isPlayerMinimized = false },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    if (showRecentDialog) {
+        com.example.ui.components.RecentDialog(
+            items = recentVideos,
+            onPlay = { item -> showRecentDialog = false; viewModel.playRecent(item) },
+            onDelete = { viewModel.removeRecent(it.url) },
+            onClearAll = { viewModel.clearRecent() },
+            onDismiss = { showRecentDialog = false }
+        )
+    }
+
+    // শেয়ার করা ভিডিও এলে Recent ডায়ালগ/সেটিংস বন্ধ
+    LaunchedEffect(activePlayingLecture?.subjectId) {
+        if (activePlayingLecture != null) { showRecentDialog = false; showSettingsDialog = false; showBackupDialog = false }
     }
 
     // Settings Dialog (Favorites list + Dark/Light theme toggle)
     if (showSettingsDialog) {
         val favorites = remember(subjects) { viewModel.getAllFavorites() }
         SettingsDialog(
+            initialTab = settingsInitialTab,
+            onOpenBackup = { showSettingsDialog = false; showBackupDialog = true },
             favorites = favorites,
             currentTheme = themeMode,
             onThemeSelected = { viewModel.setThemeMode(it) },
@@ -240,6 +370,23 @@ fun StudyTrackerApp(viewModel: StudyViewModel) {
                 viewModel.toggleFavorite(subId, lecId)
             },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    // অ্যাকাউন্ট মেনু (Main / FRB'24 / FRB'25 / FRB'26 ...)
+    if (showAccountMenu) {
+        AccountMenuDialog(
+            profiles = profiles,
+            activeProfileId = activeProfileId,
+            onSelect = { id ->
+                showDetailedAnalytics = false
+                showDownloadsScreen = false
+                viewModel.switchProfile(id)
+            },
+            onRename = { id, name -> viewModel.renameProfile(id, name) },
+            onDelete = { id -> viewModel.deleteProfile(id) },
+            onAdd = { name -> viewModel.addProfile(name) },
+            onDismiss = { showAccountMenu = false }
         )
     }
 

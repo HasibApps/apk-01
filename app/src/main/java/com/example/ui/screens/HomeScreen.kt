@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Cloud
@@ -78,6 +79,8 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenDetailedAnalytics: () -> Unit = {},
+    activeProfileName: String = "",
+    onOpenAccount: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val (grandTotalLectures, grandCompletedLectures) = remember(subjects) {
@@ -135,27 +138,28 @@ fun HomeScreen(
                     }
                 }
             },
-            navigationIcon = {
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.testTag("top_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+            actions = {
+                // উপরে ডানে অ্যাকাউন্ট আইকন (Main / FRB'24 / FRB'25 / FRB'26 ...)
+                if (activeProfileName.isNotBlank()) {
+                    Text(
+                        text = activeProfileName,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EmeraldBrand,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 2.dp)
                     )
                 }
-            },
-            actions = {
                 IconButton(
-                    onClick = onOpenBackup,
-                    modifier = Modifier.testTag("top_backup_button")
+                    onClick = onOpenAccount,
+                    modifier = Modifier.testTag("btn_account")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Cloud,
-                        contentDescription = "Backup and Sync",
-                        tint = EmeraldBrand
+                        imageVector = Icons.Default.AccountCircle,
+                        contentDescription = "Account",
+                        tint = EmeraldBrand,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             },

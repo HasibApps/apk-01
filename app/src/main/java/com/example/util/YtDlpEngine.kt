@@ -62,21 +62,21 @@ data class DlProgress(
     val speedMBps: Float = 0f,        // MB/s
     val downloadedMB: Float = 0f,     // এখন পর্যন্ত নামানো MB
     val etaSeconds: Long = -1L,
-    val processing: Boolean = false   // ভিডিও+অডিও মার্জ হচ্ছে
+    val processing: Boolean = false,  // ভিডিও+অডিও মার্জ হচ্ছে
+    val totalMB: Float = 0f           // মোট আনুমানিক সাইজ (জানা না থাকলে 0)
 )
 
 class DownloadCancelledException : Exception("Cancelled")
 
 object YtDlpEngine {
-    private const val PROCESS_ID = "study_video_dl"
     private val initMutex = Mutex()
 
     @Volatile
     var isReady: Boolean = false
         private set
 
-    @Volatile
-    private var cancelled = false
+    /** একাধিক ডাউনলোড একসাথে চলে — তাই বাতিলের অবস্থা প্রতিটি processId অনুযায়ী */
+    private val cancelledIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** yt-dlp + ffmpeg ইঞ্জিন চালু করে (প্রথমবার কয়েক সেকেন্ড লাগে)। */
     suspend fun ensureInit(context: Context) = withContext(Dispatchers.IO) {
@@ -96,16 +96,59 @@ object YtDlpEngine {
         VideoMeta(i.title ?: "Unknown", i.thumbnail, i.uploader, i.duration)
     }
 
+    /** যেকোনো প্ল্যাটফর্মের (Facebook/Instagram/Telegram/...) লিঙ্ক থেকে সরাসরি চালানোর স্ট্রিম URL ও টাইটেল বের করে। */
+    suspend fun resolveStream(context: Context, url: String): Pair<String, String?> = withContext(Dispatchers.IO) {
+        ensureInit(context)
+        val req = YoutubeDLRequest(url.trim())
+        req.addOption("-f", "best[ext=mp4]/best")
+        req.addOption("--no-playlist")
+        val info = YoutubeDL.getInstance().getInfo(req)
+        val u = info.url
+        if (u.isNullOrBlank()) throw IllegalStateException("stream url not found")
+        Pair(u, info.title)
+    }
+
+    /**
+     * ভিডিওর [lang] (ডিফল্ট "bn") সাবটাইটেল (ম্যানুয়াল অথবা YouTube এর অটো-ট্রান্সলেটেড) .vtt আকারে
+     * নামিয়ে ক্যাশে রাখে। একবার নামানো হলে পরেরবার নেট ছাড়াই ক্যাশ থেকে আসে। না পেলে null।
+     * ExoPlayer (অফলাইন/স্ট্রিম) প্লেয়ারের CC বাটন এটি ব্যবহার করে।
+     */
+    suspend fun fetchSubtitle(context: Context, url: String, lang: String = "bn"): File? =
+        withContext(Dispatchers.IO) {
+            try {
+                ensureInit(context)
+                val key = Integer.toHexString(url.trim().hashCode())
+                val dir = File(context.cacheDir, "subs/$key")
+                dir.mkdirs()
+                fun cached(): File? = dir.listFiles { f -> f.isFile && f.length() > 0 && f.name.endsWith(".vtt") }
+                    ?.firstOrNull()
+                cached()?.let { return@withContext it }
+
+                val req = YoutubeDLRequest(url.trim())
+                req.addOption("--skip-download")
+                req.addOption("--write-subs")
+                req.addOption("--write-auto-subs")
+                req.addOption("--sub-langs", lang)
+                req.addOption("--sub-format", "vtt")
+                req.addOption("--no-playlist")
+                req.addOption("-o", dir.absolutePath + "/sub.%(ext)s")
+                YoutubeDL.getInstance().execute(req)
+                cached()
+            } catch (e: Throwable) {
+                null
+            }
+        }
+
     suspend fun updateYtDlp(context: Context) = withContext(Dispatchers.IO) {
         ensureInit(context)
         YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
         Unit
     }
 
-    fun cancel() {
-        cancelled = true
+    fun cancel(processId: String) {
+        cancelledIds.add(processId)
         try {
-            YoutubeDL.getInstance().destroyProcessById(PROCESS_ID)
+            YoutubeDL.getInstance().destroyProcessById(processId)
         } catch (_: Throwable) {
         }
     }
@@ -120,13 +163,17 @@ object YtDlpEngine {
         format: DlFormat,
         targetDir: File,
         baseName: String,
+        processId: String,
         onProgress: (DlProgress) -> Unit
     ): File = withContext(Dispatchers.IO) {
         ensureInit(context)
-        cancelled = false
+        if (cancelledIds.contains(processId)) {
+            cancelledIds.remove(processId)
+            throw DownloadCancelledException()
+        }
 
         targetDir.mkdirs()
-        val tmp = File(targetDir, ".tmp_${System.currentTimeMillis()}").apply { mkdirs() }
+        val tmp = File(targetDir, ".tmp_$baseName").apply { mkdirs() }
 
         val lock = Any()
         var phase = 0
@@ -136,6 +183,7 @@ object YtDlpEngine {
         var processing = false
         var parsedSpeed = 0f
         var parsedAt = 0L
+        val phaseTotalsMB = HashMap<Int, Float>()
         var polledSpeed = 0f
         var downloadedBytes = 0L
 
@@ -147,7 +195,8 @@ object YtDlpEngine {
                     speedMBps = if (processing) 0f else if (fresh) parsedSpeed else polledSpeed,
                     downloadedMB = downloadedBytes / (1024f * 1024f),
                     etaSeconds = eta,
-                    processing = processing
+                    processing = processing,
+                    totalMB = phaseTotalsMB.values.sum()
                 )
             }
             onProgress(snap)
@@ -185,7 +234,7 @@ object YtDlpEngine {
                     req.addOption("--no-playlist")
                     req.addOption("-N", "4") // একসাথে ৪টি ফ্র্যাগমেন্ট নামিয়ে স্পিড বাড়ায়
 
-                    YoutubeDL.getInstance().execute(req, PROCESS_ID) { p, etaSec, line ->
+                    YoutubeDL.getInstance().execute(req, processId) { p, etaSec, line ->
                         val l = line ?: ""
                         synchronized(lock) {
                             Regex("""Downloading \d+ format\(s\):\s*(\S+)""").find(l)?.let {
@@ -195,6 +244,7 @@ object YtDlpEngine {
                             if (l.contains("[Merger]") || l.contains("[ExtractAudio]") ||
                                 l.contains("[VideoConvertor]")
                             ) processing = true
+                            parseTotalMB(l)?.let { phaseTotalsMB[maxOf(phase, 1)] = it }
                             parseSpeedMBps(l)?.let {
                                 parsedSpeed = it
                                 parsedAt = SystemClock.elapsedRealtime()
@@ -228,15 +278,27 @@ object YtDlpEngine {
             emit()
             dest
         } catch (e: Throwable) {
-            if (cancelled) throw DownloadCancelledException()
+            if (cancelledIds.contains(processId)) throw DownloadCancelledException()
             throw e
         } finally {
+            cancelledIds.remove(processId)
             tmp.deleteRecursively()
         }
     }
 
     private fun dirSize(dir: File): Long =
         dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+
+    /** yt-dlp লাইন থেকে "of  480.00MiB" / "of ~ 480.00MiB" অংশ পড়ে MB এ রূপান্তর */
+    private fun parseTotalMB(line: String): Float? {
+        val m = Regex("""of\s+~?\s*([\d.]+)\s*([KMG])i?B""").find(line) ?: return null
+        val n = m.groupValues[1].toFloatOrNull() ?: return null
+        return when (m.groupValues[2]) {
+            "K" -> n / 1024f
+            "G" -> n * 1024f
+            else -> n
+        }
+    }
 
     /** yt-dlp লাইন থেকে "at 2.50MiB/s" অংশ পড়ে MB/s এ রূপান্তর */
     private fun parseSpeedMBps(line: String): Float? {

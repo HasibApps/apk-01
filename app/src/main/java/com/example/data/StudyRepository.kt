@@ -19,6 +19,9 @@ data class FavoriteItem(
     val lecture: Lecture
 )
 
+/** অ্যাকাউন্ট/প্রোফাইল বাটন (Main, FRB'24, FRB'25, FRB'26 ...) */
+data class Profile(val id: String, val name: String)
+
 class StudyRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("hsc_study_tracker_prefs", Context.MODE_PRIVATE)
@@ -26,9 +29,35 @@ class StudyRepository(context: Context) {
     companion object {
         private const val KEY_SUBJECTS_JSON = "subjects_data_json"
         private const val KEY_THEME_MODE = "theme_mode_pref"
+        private const val KEY_PROFILES = "profiles_list_json"
+        private const val KEY_ACTIVE_PROFILE = "active_profile_id"
+        private const val KEY_NO_DEFAULT_LECTURES = "migrated_no_default_lectures_v1"
+        const val MAIN_PROFILE_ID = "main"
+        private val PLACEHOLDER_TITLE = Regex("^লেকচার\\s*[0-9০-৯]*$")
     }
 
+    private var activeProfileId: String = prefs.getString(KEY_ACTIVE_PROFILE, MAIN_PROFILE_ID) ?: MAIN_PROFILE_ID
+
+    private fun keyFor(profileId: String): String =
+        if (profileId == MAIN_PROFILE_ID) KEY_SUBJECTS_JSON else "${KEY_SUBJECTS_JSON}_$profileId"
+
+    /** আগে অটো-যোগ হওয়া ফাঁকা "লেকচার ১/২" (কোনো লিংক/নোট/সম্পন্ন চিহ্ন ছাড়া) */
+    private fun isBlankPlaceholder(lec: Lecture): Boolean =
+        lec.link.isBlank() && lec.sheetLink.isBlank() && lec.localVideoPath.isBlank() &&
+                lec.videoNote.isBlank() && lec.lectureTag.isBlank() && !lec.completed && !lec.isFavorite &&
+                PLACEHOLDER_TITLE.matches(lec.title.trim())
+
+    private fun stripPlaceholders(subjects: List<Subject>): List<Subject> =
+        subjects.map { sub ->
+            sub.copy(papers = sub.papers.map { paper ->
+                paper.copy(chapters = paper.chapters.map { ch ->
+                    ch.copy(lectures = ch.lectures.filterNot { isBlankPlaceholder(it) })
+                })
+            })
+        }
+
     fun loadSubjects(): List<Subject> {
+        if (activeProfileId != MAIN_PROFILE_ID) return loadProfileSubjects(activeProfileId)
         val jsonString = prefs.getString(KEY_SUBJECTS_JSON, null)
         if (jsonString.isNullOrBlank()) {
             val defaults = StudyUtils.getDefaultSubjects()
@@ -94,68 +123,210 @@ class StudyRepository(context: Context) {
                 }
                 subCopy = subCopy.copy(papers = papersWithCycles)
             }
-            // User requirement: default to 2 lectures per chapter (prune unused empty default template lectures 3..10)
-            val prunedPapers = subCopy.papers.map { paper ->
-                val prunedChapters = paper.chapters.map { ch ->
-                    if (ch.lectures.size > 2) {
-                        val extraAreBlank = ch.lectures.drop(2).all { lec ->
-                            lec.link.isBlank() && lec.sheetLink.isBlank() &&
-                                    lec.localVideoPath.isBlank() && !lec.completed && !lec.isFavorite &&
-                                    (lec.title == "লেকচার ${lec.id}" || lec.title == "লেকচার ${StudyUtils.toBengaliDigits(lec.id)}" || lec.title.startsWith("লেকচার"))
-                        }
-                        if (extraAreBlank) {
+            // নতুন নিয়ম: কোনো অধ্যায়ে ডিফল্ট "লেকচার ১/২" থাকবে না — একবার পুরোনো ফাঁকা প্লেসহোল্ডার মুছে ফেলা
+            if (!prefs.getBoolean(KEY_NO_DEFAULT_LECTURES, false)) {
+                val prunedPapers = subCopy.papers.map { paper ->
+                    paper.copy(chapters = paper.chapters.map { ch ->
+                        val kept = ch.lectures.filterNot { isBlankPlaceholder(it) }
+                        if (kept.size != ch.lectures.size) {
                             needsSave = true
-                            ch.copy(lectures = ch.lectures.take(2))
-                        } else {
-                            ch
-                        }
-                    } else {
-                        ch
-                    }
+                            ch.copy(lectures = kept)
+                        } else ch
+                    })
                 }
-                paper.copy(chapters = prunedChapters)
+                subCopy.copy(papers = prunedPapers)
+            } else {
+                subCopy
             }
-            subCopy.copy(papers = prunedPapers)
         }
 
         if (needsSave) {
             saveSubjects(updated)
         }
+        prefs.edit().putBoolean(KEY_NO_DEFAULT_LECTURES, true).apply()
         return updated
     }
 
     fun saveSubjects(subjects: List<Subject>) {
         try {
             val jsonArray = subjectsToJson(subjects)
-            prefs.edit().putString(KEY_SUBJECTS_JSON, jsonArray.toString()).apply()
+            prefs.edit().putString(keyFor(activeProfileId), jsonArray.toString()).apply()
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    fun getExportJson(subjects: List<Subject>): String {
-        return subjectsToJson(subjects).toString(2)
+    /** ব্যাকআপ: সব প্রোফাইল বাটন (নামসহ), সব বিষয়/অধ্যায়/লিংক/নোট — একটি .json ফাইলে */
+    fun getExportJson(@Suppress("UNUSED_PARAMETER") subjects: List<Subject>): String {
+        val root = JSONObject()
+        root.put("format", "study_tracker_backup")
+        root.put("version", 2)
+        root.put("activeProfileId", activeProfileId)
+        val arr = JSONArray()
+        for (p in getProfiles()) {
+            val o = JSONObject()
+            o.put("id", p.id)
+            o.put("name", p.name)
+            val subs: List<Subject>? = when {
+                p.id == MAIN_PROFILE_ID -> loadMainRaw()
+                prefs.contains(keyFor(p.id)) -> loadProfileSubjects(p.id)
+                else -> null
+            }
+            if (subs != null) o.put("subjects", subjectsToJson(subs))
+            arr.put(o)
+        }
+        root.put("profiles", arr)
+        return root.toString(2)
     }
 
+    /** নতুন (v2, প্রোফাইলসহ) ও পুরোনো (শুধু বিষয়ের অ্যারে) দুই ধরনের ব্যাকআপই রিস্টোর হয় */
     fun importFromJson(jsonString: String): List<Subject>? {
         return try {
-            val subjects = parseSubjectsJson(jsonString)
-            if (subjects.isNotEmpty()) {
+            val t = jsonString.trim()
+            if (t.startsWith("[")) {
+                // পুরোনো ফরম্যাট = আগের অ্যাপের একক ডেটা → Main প্রোফাইলে
+                val subjects = stripPlaceholders(parseSubjectsJson(t))
+                if (subjects.isEmpty()) return null
+                activeProfileId = MAIN_PROFILE_ID
+                prefs.edit().putString(KEY_ACTIVE_PROFILE, MAIN_PROFILE_ID).apply()
                 saveSubjects(subjects)
                 subjects
             } else {
-                null
+                val root = JSONObject(t)
+                val arr = root.optJSONArray("profiles") ?: return null
+                val newProfiles = mutableListOf<Profile>()
+                val staged = mutableMapOf<String, List<Subject>>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("id", "").trim()
+                    if (id.isBlank()) continue
+                    newProfiles.add(Profile(id, o.optString("name", id)))
+                    val subArr = o.optJSONArray("subjects")
+                    if (subArr != null) {
+                        val subs = parseSubjectsJson(subArr.toString())
+                        if (subs.isNotEmpty()) staged[id] = subs
+                    }
+                }
+                if (newProfiles.isEmpty()) return null
+                if (newProfiles.none { it.id == MAIN_PROFILE_ID }) newProfiles.add(0, Profile(MAIN_PROFILE_ID, "Main"))
+                val ed = prefs.edit()
+                for (p in getProfiles()) if (p.id != MAIN_PROFILE_ID) ed.remove(keyFor(p.id))
+                for ((id, subs) in staged) ed.putString(keyFor(id), subjectsToJson(subs).toString())
+                val active = root.optString("activeProfileId", MAIN_PROFILE_ID)
+                    .takeIf { id -> newProfiles.any { it.id == id } } ?: MAIN_PROFILE_ID
+                ed.putString(KEY_PROFILES, profilesToJson(newProfiles).toString())
+                ed.putString(KEY_ACTIVE_PROFILE, active)
+                ed.apply()
+                activeProfileId = active
+                loadSubjects()
             }
         } catch (e: Exception) {
             null
         }
     }
 
+    /** বর্তমান প্রোফাইল রিসেট: Main → ডিফল্ট; অন্যগুলো → Main এর কাঠামো, লিংক/নোট ছাড়া */
     fun resetToDefaults(): List<Subject> {
-        val defaults = StudyUtils.getDefaultSubjects()
-        saveSubjects(defaults)
-        return defaults
+        val fresh = if (activeProfileId == MAIN_PROFILE_ID) StudyUtils.getDefaultSubjects()
+        else blankCopyOf(loadMainRaw())
+        saveSubjects(fresh)
+        return fresh
     }
+
+    // ---------------------------------------------------------------- প্রোফাইল (অ্যাকাউন্ট বাটন)
+
+    private fun defaultProfiles() = listOf(
+        Profile(MAIN_PROFILE_ID, "Main"),
+        Profile("frb24", "FRB'24"),
+        Profile("frb25", "FRB'25"),
+        Profile("frb26", "FRB'26")
+    )
+
+    private fun profilesToJson(list: List<Profile>): JSONArray {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name)) }
+        return arr
+    }
+
+    fun getProfiles(): List<Profile> {
+        val raw = prefs.getString(KEY_PROFILES, null)
+        if (raw.isNullOrBlank()) return defaultProfiles()
+        return try {
+            val arr = JSONArray(raw)
+            val list = (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                Profile(o.getString("id"), o.optString("name", o.getString("id")))
+            }.toMutableList()
+            if (list.none { it.id == MAIN_PROFILE_ID }) list.add(0, Profile(MAIN_PROFILE_ID, "Main"))
+            list
+        } catch (e: Exception) {
+            defaultProfiles()
+        }
+    }
+
+    private fun saveProfiles(list: List<Profile>) {
+        prefs.edit().putString(KEY_PROFILES, profilesToJson(list).toString()).apply()
+    }
+
+    fun getActiveProfileId(): String {
+        if (getProfiles().none { it.id == activeProfileId }) activeProfileId = MAIN_PROFILE_ID
+        return activeProfileId
+    }
+
+    fun profileHasData(id: String): Boolean = id == MAIN_PROFILE_ID || prefs.contains(keyFor(id))
+
+    /** প্রোফাইলে প্রথমবার ঢুকলে: Main এর সব বিষয়/অধ্যায়ের ক্লোন — লিংক, নোট, প্রগ্রেস সব ফাঁকা */
+    fun createBlankCloneFromMain(id: String) {
+        if (id == MAIN_PROFILE_ID) return
+        val blank = blankCopyOf(loadMainRaw())
+        prefs.edit().putString(keyFor(id), subjectsToJson(blank).toString()).apply()
+    }
+
+    fun setActiveProfile(id: String) {
+        activeProfileId = id
+        prefs.edit().putString(KEY_ACTIVE_PROFILE, id).apply()
+    }
+
+    fun addProfile(name: String): Profile {
+        val p = Profile("p_" + System.currentTimeMillis(), name.trim())
+        saveProfiles(getProfiles() + p)
+        return p
+    }
+
+    fun renameProfile(id: String, name: String) {
+        saveProfiles(getProfiles().map { if (it.id == id) it.copy(name = name.trim()) else it })
+    }
+
+    /** Main মোছা যায় না। মুছলে ওই প্রোফাইলের সব ডেটা চলে যায়। */
+    fun deleteProfile(id: String) {
+        if (id == MAIN_PROFILE_ID) return
+        saveProfiles(getProfiles().filterNot { it.id == id })
+        prefs.edit().remove(keyFor(id)).apply()
+        if (activeProfileId == id) setActiveProfile(MAIN_PROFILE_ID)
+    }
+
+    private fun loadProfileSubjects(id: String): List<Subject> {
+        val raw = prefs.getString(keyFor(id), null) ?: return emptyList()
+        return try { parseSubjectsJson(raw) } catch (e: Exception) { emptyList() }
+    }
+
+    private fun loadMainRaw(): List<Subject> {
+        val raw = prefs.getString(KEY_SUBJECTS_JSON, null)
+        if (raw.isNullOrBlank()) return StudyUtils.getDefaultSubjects()
+        return try { parseSubjectsJson(raw) } catch (e: Exception) { StudyUtils.getDefaultSubjects() }
+    }
+
+    private fun blankCopyOf(subjects: List<Subject>): List<Subject> =
+        subjects.map { sub ->
+            sub.copy(
+                notes = "",
+                activePaperIndex = 0,
+                activeChapterIndex = 0,
+                papers = sub.papers.map { paper ->
+                    paper.copy(chapters = paper.chapters.map { ch -> ch.copy(lectures = emptyList()) })
+                }
+            )
+        }
 
     fun getThemeMode(): ThemeMode {
         val modeStr = prefs.getString(KEY_THEME_MODE, ThemeMode.DARK.name) ?: ThemeMode.DARK.name
@@ -203,6 +374,7 @@ class StudyRepository(context: Context) {
                                         put("completed", lec.completed)
                                         put("isFavorite", lec.isFavorite)
                                         put("lectureTag", lec.lectureTag)
+                                        put("videoNote", lec.videoNote)
                                     }
                                     lecArr.put(lecObj)
                                 }
@@ -262,7 +434,8 @@ class StudyRepository(context: Context) {
                                             localVideoPath = lecObj.optString("localVideoPath", ""),
                                             completed = lecObj.optBoolean("completed", false),
                                             isFavorite = lecObj.optBoolean("isFavorite", false),
-                                            lectureTag = lecObj.optString("lectureTag", "")
+                                            lectureTag = lecObj.optString("lectureTag", ""),
+                                            videoNote = lecObj.optString("videoNote", "")
                                         )
                                     )
                                 }

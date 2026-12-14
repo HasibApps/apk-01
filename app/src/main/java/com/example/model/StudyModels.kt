@@ -8,7 +8,9 @@ data class Lecture(
     val localVideoPath: String = "",
     val completed: Boolean = false,
     val isFavorite: Boolean = false,
-    val lectureTag: String = ""
+    val lectureTag: String = "",
+    /** ভিডিও দেখার সময় লেখা নোট (HTML) — টাইমলাইন + টপিক সহ; backup JSON এও যায় */
+    val videoNote: String = ""
 )
 
 data class Chapter(
@@ -220,7 +222,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     ),
@@ -233,7 +235,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     )
@@ -262,7 +264,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     ),
@@ -282,7 +284,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     )
@@ -301,27 +303,27 @@ object StudyUtils {
                         chapters = listOf(
                             Chapter(
                                 name = "অধ্যায় ১: বিশ্ব ও বাংলাদেশ প্রেক্ষিত",
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             ),
                             Chapter(
                                 name = "অধ্যায় ২: কমিউনিকেশন সিস্টেমস ও নেটওয়ার্কিং",
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             ),
                             Chapter(
                                 name = "অধ্যায় ৩: সংখ্যা পদ্ধতি ও ডিজিটাল ডিভাইস",
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             ),
                             Chapter(
                                 name = "অধ্যায় ৪: ওয়েব ডিজাইন পরিচিতি এবং HTML",
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             ),
                             Chapter(
                                 name = "অধ্যায় ৫: প্রোগ্রামিং ভাষা",
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             ),
                             Chapter(
                                 name = "অধ্যায় ৬: ডেটাবেজ ম্যানেজমেন্ট সিস্টেম",
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         )
                     )
@@ -344,7 +346,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     ),
@@ -358,7 +360,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     )
@@ -380,7 +382,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     ),
@@ -392,7 +394,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     )
@@ -416,7 +418,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     ),
@@ -432,7 +434,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     )
@@ -455,7 +457,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     ),
@@ -475,7 +477,7 @@ object StudyUtils {
                         ).map { chName ->
                             Chapter(
                                 name = chName,
-                                lectures = (1..2).map { Lecture(id = it, title = "লেকচার ${StudyUtils.toBengaliDigits(it)}") }
+                                lectures = emptyList()
                             )
                         }
                     )

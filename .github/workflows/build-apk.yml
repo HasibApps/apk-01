@@ -16,8 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APK_NAME: Study-Tracker-v1.0.0-arm64-v8a.apk
-  RELEASE_TAG: v1.0.0
+  APK_NAME: Study-Tracker-v9.0.0-arm64-v8a.apk
+  RELEASE_TAG: v9.0.0
+  # v8.0.0 থেকে ব্যবহৃত একই debug keystore-এর certificate SHA-256 (colons ছাড়া, lowercase)
+  EXPECTED_CERT_SHA256: f8b9e93c42b6777f6e26c88466b1ed5290a4ac9bea08dee8466be8b7e8e41368
+  # keystore/debug.keystore.b64 ফাইলটির SHA-256 — কোনো নতুন কী তৈরি হলে বিল্ড ব্যর্থ হবে
+  EXPECTED_KEYSTORE_SHA256: d887d3e2648a6b0346cd79ccba4fb9a987a217ce2b715f287e5d6205df95a9f6
 
 jobs:
   build:
@@ -38,15 +42,20 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Restore debug.keystore
+      # ⚠️ একই সাইনিং কী (keystore/debug.keystore.b64) প্রতিটি ভার্সনে ব্যবহার হয় —
+      # তাই v8.0.0 ব্যবহারকারীরা আনইনস্টল না করেই v9.0.0 আপডেট করতে পারবে।
+      - name: Restore debug.keystore (same signing key for all versions)
         run: |
-          if [ -f keystore/debug.keystore.b64 ]; then
-            base64 -d keystore/debug.keystore.b64 > debug.keystore
+          if [ ! -f keystore/debug.keystore.b64 ]; then
+            echo "::error::keystore/debug.keystore.b64 missing — refusing to generate a new signing key (would break in-place updates)."
+            exit 1
           fi
-          if [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          base64 -d keystore/debug.keystore.b64 > debug.keystore
+          KEYSTORE_SHA=$(sha256sum debug.keystore | awk '{print $1}')
+          echo "keystore SHA-256: $KEYSTORE_SHA"
+          if [ "$KEYSTORE_SHA" != "$EXPECTED_KEYSTORE_SHA256" ]; then
+            echo "::error::Signing keystore changed! Expected SHA-256 $EXPECTED_KEYSTORE_SHA256, got $KEYSTORE_SHA."
+            exit 1
           fi
           keytool -list -keystore debug.keystore -storepass android | tail -3
 
@@ -73,19 +82,44 @@ jobs:
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           echo "build-tools: $BT"
-          INFO=$("$BT/aapt2" dump badging "$APK" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-label:|^native-code" )
-          SIG=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 | head -4)
+          INFO=$("$BT/aapt2" dump badging "$APK" | grep -E "^package:|^versionCode=|^versionName=|^sdkVersion|^targetSdkVersion|^application-label:|^native-code" )
+          SIG=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 | head -8)
           SO=$(unzip -l "$APK" | grep -oE "lib/[^/]+/" | cut -d/ -f2 | sort -u | tr '\n' ' ')
           note() { printf '::notice title=APK verified::%s\n' "$(printf '%s' "$1" | sed ':a;N;$!ba;s/\n/%0A/g')"; }
           note "$INFO"
           note "libs: $SO"
           note "$SIG"
+
+          # v9.0.0 হিসেবে versionCode/versionName ঠিক আছে কিনা যাচাই
+          grep -q '^package:com\.aistudio\.studytracker\.kzrm$' <<<"$INFO" || { echo "::error::Unexpected package name"; exit 1; }
+          grep -q '^versionCode=9$' <<<"$INFO" || { echo "::error::versionCode is not 9"; exit 1; }
+          grep -q '^versionName=9\.0\.0$' <<<"$INFO" || { echo "::error::versionName is not 9.0.0"; exit 1; }
+
+          # সাইনিং কী ভেরিফিকেশন: APK-এর signer certificate SHA-256 কীটোস্টোরের certificate-এর সমান হতে হবে।
+          KEY_SHA=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | grep -oE '[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          APK_SHA=$("$BT/apksigner" verify --print-certs "$APK" 2>/dev/null | grep -oE '[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          echo "keystore certificate SHA-256: ${KEY_SHA:-unknown}"
+          echo "APK signer SHA-256:          ${APK_SHA:-unknown}"
+
+          if [ -n "$KEY_SHA" ] && [ -n "$APK_SHA" ] && [ "$KEY_SHA" != "$APK_SHA" ]; then
+            echo "::error::APK signer certificate does not match the repository signing key!"
+            exit 1
+          fi
+          if [ -n "$KEY_SHA" ] && [ "$KEY_SHA" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Signing key changed! Expected SHA-256 $EXPECTED_CERT_SHA256, got ${KEY_SHA:-unknown}. This would break in-place updates from v8.0.0."
+            exit 1
+          fi
+          if [ -n "$KEY_SHA" ] && [ "$KEY_SHA" = "$EXPECTED_CERT_SHA256" ]; then
+            echo "::notice title=Signing key::✅ Same signing key as v8.0.0 (SHA-256 $KEY_SHA)"
+          fi
+
           {
             echo "### 📦 APK যাচাই"
             echo '```'
             echo "$INFO"
             echo "libs: $SO"
             echo "$SIG"
+            echo "signer SHA-256: ${APK_SHA:-unknown}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -97,11 +131,17 @@ jobs:
           ls -lh out
           sha256sum "out/$APK_NAME" | tee out/sha256.txt
 
+      - name: Compute APK checksum
+        if: success()
+        id: checksum
+        run: |
+          echo "sha256=$(awk '{print $1}' out/sha256.txt)" >> "$GITHUB_OUTPUT"
+
       - name: Upload APK artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: StudyTracker-debug-apk
+          name: StudyTracker-v9.0.0-apk
           path: out/*.apk
           if-no-files-found: error
 
@@ -110,24 +150,46 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Study Tracker v1.0.0 (arm64-v8a)
+          name: Study Tracker v9.0.0 (arm64-v8a)
           body: |
-            **Study Tracker** — HSC Study Reminder & Lecture Tracker with in-app YouTube player + yt-dlp downloader.
+            **Study Tracker v9.0.0** — HSC Study Reminder & Lecture Tracker with in-app YouTube player + yt-dlp downloader।
 
             | | |
             |---|---|
-            | Version | 1.0 (versionCode 1) |
+            | Version | 9.0.0 (versionCode 9) |
+            | Package | `com.aistudio.studytracker.kzrm` |
             | ABI | arm64-v8a |
             | Min Android | 7.0 (API 24) |
             | Target / Compile SDK | 36 |
-            | Signing | debug keystore (sideload only) |
+            | Signing | একই debug keystore (v8.0.0-এর সাথে একই কী) — আপডেট ইনস্টল হবে |
+            | Signer certificate SHA-256 | `${{ env.EXPECTED_CERT_SHA256 }}` |
+            | APK SHA-256 | `${{ steps.checksum.outputs.sha256 }}` |
             | Commit | `${{ github.sha }}` |
             | Build | #${{ github.run_number }} — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} |
 
-            ### ইনস্টল করার নিয়ম
+            ### ✨ v9.0.0-এ নতুন যা আছে
+            - 📥 **ডাউনলোড পেজ** — ডাউনলোড করা ভিডিওগুলো একসাথে দেখা, অফলাইনে খুলা, একটি করে মুছে ফেলা
+            - 🧮 **ক্যালকুলেটর প্যানেল** — নোট/PDF প্যানেল থেকে সাথে সাথে গণনা করা
+            - 💬 **বাংলা ক্যাপশন** — ভিডিওর জন্য বাংলা সাবটাইটেল (auto-translated বা manual)
+            - 🎬 **ফ্লোটিং মিনি-প্লেয়ার** — ভিডিও চলতেই নিচের স্ক্রিন ব্যবহার করা যায়; ট্যাপে কন্ট্রোল, টেনে সরিয়ে অবস্থান বদলান, ⛶-এ ফুল প্লেয়ারে ফিরে যান
+            - ⏯️ **রিজিউম প্লেয়ার** — প্রতিটি ভিডিও/PDF সর্বশেষ দেখা স্থান থেকে শুরু হয়
+            - 🎛️ **কোয়ালিটি নিয়ন্ত্রণ** — YouTube থেকে Auto / 4K / 1440p / 1080p / 720p / 480p / 360p / 240p / 144p
+            - 🖥️ **ফুল-স্ক্রিন কন্ট্রোল** — ভলিউম/ব্রাইটনেস স্লাইডার, স্পিড, CC, ফুলস্ক্রিন
+            - 👆 **জেসচার** — ট্রিপল ট্যাপে ১.৫x, দীর্ঘধরে রাখলে ২x স্পিড
+            - 📄 **PDF রিজিউম ও গ্যালারি** — PDF রেন্ডারার সর্বশেষ পৃষ্ঠা/অবস্থান থেকে ফিরে যায়; পৃষ্ঠা সেভ ও স্ক্রিনশট
+            - 📚 **স্মার্ট ট্র্যাকিং** — ডাউনলোড সঠিক সাবজেক্ট/অধ্যায়/লেকচারে সেভ হয়
+            - 🗂️ **ডাউনলোডসমূহ** — ডাউনলোড করা ভিডিওর আলাদা পেজ, অফলাইন প্লে, ব্যাকগ্রাউন্ড ডাউনলোড নোটিফিকেশন
+            - 🕘 **রিসেন্ট** — YouTube/Facebook/Instagram/Telegram থেকে Share করা ভিডিওর তালিকা
+            - 👤 **অ্যাকাউন্ট / বাটন প্রোফাইল** — একাধিক ব্যবহারকারীর জন্য আলাদা বাটন ও ডেটা
+
+            ### 🔄 v8.0.0 থেকে আপডেট (আনইনস্টল লাগবে না)
+            v9.0.0 **একই Package ID** (`com.aistudio.studytracker.kzrm`) ও **একই সাইনিং কী** দিয়ে সাইন করা হয়েছে; versionCode 9 > v8.0.0-এর 8। তাই:
             1. নিচের `.apk` ফাইলটি ডাউনলোড করুন।
-            2. ফোনে "Unknown sources / Install unknown apps" অনুমতি দিন।
-            3. APK খুলে Install চাপুন। (Play Store-এ প্রকাশের জন্য নয় — এটি debug-signed)
+            2. ফোনে "Unknown sources / Install unknown apps" অনুমতি দিন (প্রথমবার)।
+            3. APK খুলে **Install** চাপুন — v8.0.0-এর ওপরেই আপডেট হয়ে যাবে, ডেটা ও ডাউনলোড করা ভিডিও অক্ষত থাকবে।
+            4. ইনস্টলেশনের সময় যদি পুরানো অ্যাপ অপশন দেখা যায়, তাহলে "আপডেট করুন" বেছে নিন (ডিফল্টভাবেই আপডেট হবে)।
+
+            > ⚠️ শুধুমাত্র arm64-v8a (64-bit) Android ফোনে চলবে। Play Store-এ প্রকাশের জন্য নয় — এটি sideload APK।
           files: out/*.apk
           fail_on_unmatched_files: true
           make_latest: true
@@ -138,7 +200,7 @@ jobs:
         if: success()
         run: |
           {
-            echo "### ✅ APK তৈরি হয়েছে"
+            echo "### ✅ APK v9.0.0 তৈরি হয়েছে"
             echo ""
             echo '```'
             sha256sum "out/$APK_NAME"

@@ -93,7 +93,18 @@ class ExampleRobolectricTest {
   fun `test lecture deletion persistence in study repository`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val repository = com.example.data.StudyRepository(context)
-    val subjects = repository.loadSubjects()
+    val loaded = repository.loadSubjects()
+    // নতুন নিয়ম: ডিফল্টে কোনো লেকচার নেই — তাই আগে ২টি লেকচার বসিয়ে নিই
+    val subjects = loaded.mapIndexed { si, s ->
+      if (si != 0) s else s.copy(papers = s.papers.mapIndexed { pi, p ->
+        if (pi != 0) p else p.copy(chapters = p.chapters.mapIndexed { ci, c ->
+          if (ci != 0) c else c.copy(lectures = (1..2).map {
+            com.example.model.Lecture(id = it, title = "লেকচার $it", link = "https://youtu.be/abcdefghijk")
+          })
+        })
+      })
+    }
+    repository.saveSubjects(subjects)
     val sub = subjects.first()
     val initialLecturesCount = sub.papers.first().chapters.first().lectures.size
     assertTrue("Initial lectures should be at least 1", initialLecturesCount > 0)
@@ -117,17 +128,28 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `test default lectures per chapter is exactly 2`() {
+  fun `test no default lectures in any chapter`() {
     val defaults = StudyUtils.getDefaultSubjects()
     for (subject in defaults) {
       for (paper in subject.papers) {
         for (chapter in paper.chapters) {
-          assertEquals("Chapter ${chapter.name} in ${subject.name} must have 2 default lectures", 2, chapter.lectures.size)
-          assertEquals("লেকচার ১", chapter.lectures[0].title)
-          assertEquals("লেকচার ২", chapter.lectures[1].title)
+          assertEquals("Chapter ${chapter.name} in ${subject.name} must start empty", 0, chapter.lectures.size)
         }
       }
     }
+  }
+
+  @Test
+  fun `test profile clone has chapters but no lectures or links`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = com.example.data.StudyRepository(context)
+    assertTrue(repository.getProfiles().map { it.name }.containsAll(listOf("Main", "FRB'24", "FRB'25", "FRB'26")))
+    repository.createBlankCloneFromMain("frb24")
+    repository.setActiveProfile("frb24")
+    val clone = repository.loadSubjects()
+    assertEquals(StudyUtils.getDefaultSubjects().size, clone.size)
+    assertTrue(clone.all { sub -> sub.papers.all { p -> p.chapters.all { it.lectures.isEmpty() } } })
+    repository.setActiveProfile("main")
   }
 
   @Test
@@ -160,6 +182,7 @@ class ExampleRobolectricTest {
     val app = ApplicationProvider.getApplicationContext<android.app.Application>()
     val viewModel = com.example.ui.StudyViewModel(app)
     val sub = viewModel.subjects.value.first()
+    viewModel.mapLectureTitles(sub.id, "Lecture:01\nLecture:02")
 
     // Ensure there are lectures initially
     val initialCount = viewModel.subjects.value.first().papers.first().chapters.first().lectures.size
@@ -176,7 +199,8 @@ class ExampleRobolectricTest {
     val app = ApplicationProvider.getApplicationContext<android.app.Application>()
     val viewModel = com.example.ui.StudyViewModel(app)
     val sub = viewModel.subjects.value.first()
-    val lecId = sub.papers.first().chapters.first().lectures.first().id
+    viewModel.mapLectureTitles(sub.id, "Lecture:01\nLecture:02")
+    val lecId = viewModel.subjects.value.first().papers.first().chapters.first().lectures.first().id
 
     viewModel.updateLectureTitle(sub.id, lecId, "লেকচার ১ (মাস্টার ক্লাস)")
     val updated = viewModel.subjects.value.first().papers.first().chapters.first().lectures.first()
