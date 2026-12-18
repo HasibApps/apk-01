@@ -14,11 +14,11 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.studytracker.kzrm"
+    applicationId = "com.studytracker.hasib"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 6
+    versionName = "1.5"
 
     // yt-dlp ইঞ্জিনের native ফাইল শুধু arm64 ফোনের জন্য (APK ছোট রাখতে)।
     // ফোন 32-bit হলে এখানে "armeabi-v7a" যোগ করুন (সাইজ দ্বিগুণ হবে)।
@@ -103,12 +103,15 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.exoplayer.hls)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
+  // Google Drive ব্যাকআপ: অ্যাকাউন্ট বাছাই (Google Sign-In) + drive.file টোকেন
+  implementation(libs.play.services.auth)
   // yt-dlp ভিত্তিক ভিডিও ডাউনলোড ইঞ্জিন (YTDownloader থেকে)
   implementation(libs.youtubedl.android.library)
   implementation(libs.youtubedl.android.ffmpeg)

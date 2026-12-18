@@ -16,8 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APK_NAME: Study-Tracker-v1.0.0-arm64-v8a.apk
-  RELEASE_TAG: v1.0.0
+  APK_NAME: Study-Tracker-v10.0.0-arm64-v8a.apk
+  RELEASE_TAG: v10.0.0
+  # Study_App_YTDL_v10_12-18.zip এর debug.keystore এর সার্টিফিকেট ফিঙ্গারপ্রিন্ট।
+  # APK অবশ্যই একই কী দিয়ে সাইন হতে হবে — না মিললে বিল্ড ফেইল হবে।
+  EXPECTED_SHA1: "3F:16:6F:5C:8B:8A:B4:9B:71:18:15:6E:E6:94:C1:DF:7A:7A:5C:E1"
+  EXPECTED_PACKAGE: "com.studytracker.hasib"
 
 jobs:
   build:
@@ -38,17 +42,30 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
-      - name: Restore debug.keystore
+      # একই সাইনিং রাখার নিয়ম: প্রথমে repo-তে কমিট করা debug.keystore,
+      # না থাকলে keystore/debug.keystore.b64 (base64) থেকে রিস্টোর।
+      # দুই ক্ষেত্রেই SHA-1 ফিঙ্গারপ্রিন্ট EXPECTED_SHA1 এর সাথে মিলতে হবে।
+      - name: Restore debug.keystore (verify SHA-1)
         run: |
-          if [ -f keystore/debug.keystore.b64 ]; then
+          if [ ! -f debug.keystore ] && [ -f keystore/debug.keystore.b64 ]; then
             base64 -d keystore/debug.keystore.b64 > debug.keystore
           fi
           if [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::debug.keystore পাওয়া যায়নি (repo root বা keystore/debug.keystore.b64)"
+            exit 1
           fi
-          keytool -list -keystore debug.keystore -storepass android | tail -3
+          KS_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android 2>/dev/null \
+            | grep -iE "^ *SHA1: " | head -1 | awk '{print $2}' | tr 'a-f' 'A-F' | tr -d '\r')
+          echo "Keystore SHA-1 : $KS_SHA1"
+          echo "Expected  SHA-1: $EXPECTED_SHA1"
+          if [ -z "$KS_SHA1" ]; then
+            echo "::error::keytool থেকে SHA-1 পাওয়া যায়নি"; exit 1
+          fi
+          if [ "$KS_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::কিস্টোরের SHA-1 মেলেনি! zip এর কিস্টোর ব্যবহার করা হয়নি।"
+            exit 1
+          fi
+          echo "✅ কিস্টোর zip এর সাইনিং সার্টিফিকেটের সাথে হুবহু মিলেছে"
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -57,7 +74,7 @@ jobs:
 
       # Gradle এর আসল এরর GitHub log এ দেখা যায় না বলে
       # ফেইল করলে এরর লাইনগুলো check-run annotation হিসেবে দেখানো হয়।
-      - name: Build debug APK
+      - name: Build debug APK (signed with debugConfig)
         run: |
           set -o pipefail
           gradle assembleDebug --no-daemon --stacktrace --warning-mode=summary 2>&1 | tee build.log
@@ -67,7 +84,7 @@ jobs:
         if: failure()
         run: python3 .github/scripts/report_build_errors.py
 
-      - name: Verify APK
+      - name: Verify APK (signature SHA-1 + package + ABI)
         if: success()
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -76,6 +93,22 @@ jobs:
           INFO=$("$BT/aapt2" dump badging "$APK" | grep -E "^package:|^sdkVersion|^targetSdkVersion|^application-label:|^native-code" )
           SIG=$("$BT/apksigner" verify --print-certs "$APK" 2>&1 | head -4)
           SO=$(unzip -l "$APK" | grep -oE "lib/[^/]+/" | cut -d/ -f2 | sort -u | tr '\n' ' ')
+
+          # ১) সাইনিং সার্টিফিকেটের SHA-1 একই কিনা — কঠোর যাচাই
+          APK_SHA1=$("$BT/apksigner" verify --print-certs "$APK" 2>/dev/null \
+            | grep -i "SHA-1 digest" | head -1 | sed 's/.*: //' | tr 'a-f' 'A-F' | tr -d '\r')
+          echo "APK signature SHA-1 : $APK_SHA1"
+          echo "Expected        SHA-1: $EXPECTED_SHA1"
+          if [ "$APK_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::APK সাইনিং SHA-1 মেলেনি — এই বিল্ড রিলিজ হবে না!"
+            exit 1
+          fi
+
+          # ২) প্যাকেজ নাম ঠিক আছে কিনা
+          if ! echo "$INFO" | grep -q "name='$EXPECTED_PACKAGE'"; then
+            echo "::error::package name $EXPECTED_PACKAGE নয়!"; exit 1
+          fi
+
           note() { printf '::notice title=APK verified::%s\n' "$(printf '%s' "$1" | sed ':a;N;$!ba;s/\n/%0A/g')"; }
           note "$INFO"
           note "libs: $SO"
@@ -87,6 +120,8 @@ jobs:
             echo "libs: $SO"
             echo "$SIG"
             echo '```'
+            echo ""
+            echo "✅ সাইনিং SHA-1: \`$APK_SHA1\` (zip এর কিস্টোরের সাথে মিলেছে)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect APK
@@ -110,17 +145,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: Study Tracker v1.0.0 (arm64-v8a)
+          name: Study Tracker v10.0.0 (arm64-v8a)
           body: |
-            **Study Tracker** — HSC Study Reminder & Lecture Tracker with in-app YouTube player + yt-dlp downloader.
+            **Study Tracker** — এইচএসসি কোর্স লেকচার ও স্মার্ট ট্র্যাকার (in-app YouTube player + yt-dlp downloader)।
 
             | | |
             |---|---|
-            | Version | 1.0 (versionCode 1) |
+            | Version | 1.5 (versionCode 6) |
+            | Package | `com.studytracker.hasib` |
             | ABI | arm64-v8a |
             | Min Android | 7.0 (API 24) |
             | Target / Compile SDK | 36 |
-            | Signing | debug keystore (sideload only) |
+            | Signing | debug keystore — SHA-1 `3F:16:6F:5C:8B:8A:B4:9B:71:18:15:6E:E6:94:C1:DF:7A:7A:5C:E1` |
             | Commit | `${{ github.sha }}` |
             | Build | #${{ github.run_number }} — ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} |
 
@@ -128,6 +164,8 @@ jobs:
             1. নিচের `.apk` ফাইলটি ডাউনলোড করুন।
             2. ফোনে "Unknown sources / Install unknown apps" অনুমতি দিন।
             3. APK খুলে Install চাপুন। (Play Store-এ প্রকাশের জন্য নয় — এটি debug-signed)
+
+            ⚠️ আগের ভার্সন (v3–v9) থেকে আপডেট করলে ডেটা অক্ষত থাকবে — সাইনিং একই SHA-1 দিয়ে হয়েছে।
           files: out/*.apk
           fail_on_unmatched_files: true
           make_latest: true
@@ -145,5 +183,7 @@ jobs:
             ls -lh "out/$APK_NAME"
             echo '```'
             echo ""
-            echo "**রিলিজ লিংক:** ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.RELEASE_TAG }}"
+            echo "**রিলিজ লিঙ্ক:** ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.RELEASE_TAG }}"
+            echo ""
+            echo "**ডিরেক্ট APK:** ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ env.RELEASE_TAG }}/${{ env.APK_NAME }}"
           } >> "$GITHUB_STEP_SUMMARY"

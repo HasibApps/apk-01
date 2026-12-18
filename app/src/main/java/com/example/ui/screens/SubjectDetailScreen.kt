@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -88,6 +89,7 @@ fun SubjectDetailScreen(
     searchQuery: String,
     lectureFilter: LectureFilter,
     isAdminUnlocked: Boolean,
+    adminHidden: Boolean = false,
     onBack: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onLectureFilterChange: (LectureFilter) -> Unit,
@@ -107,6 +109,7 @@ fun SubjectDetailScreen(
     onDeleteAllLectures: (subjectId: String) -> Unit,
     onDeleteLecture: (subjectId: String, lectureId: Int) -> Unit,
     onSaveNotes: (subjectId: String, notes: String) -> Unit,
+    onDeleteDownloadedVideo: (subjectId: String, lectureId: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val activePaper = subject.papers.getOrNull(subject.activePaperIndex) ?: subject.papers.firstOrNull()
@@ -123,6 +126,8 @@ fun SubjectDetailScreen(
     var showDeleteAllLecturesDialog by remember { mutableStateOf(false) }
     var showNotesDialog by remember { mutableStateOf(false) }
     var lectureToEditOrDelete by remember { mutableStateOf<Lecture?>(null) }
+    // মেনু থেকে "ভিডিও ডাউনলোড" চাপা লেকচারের আইডি (ডায়ালগ খুলতে)
+    var lectureIdToDownload by remember { mutableStateOf<Int?>(null) }
 
     // Helper to guard actions with password "hasib99"
     fun executeProtectedAction(actionName: String, onExecute: () -> Unit) {
@@ -323,135 +328,137 @@ fun SubjectDetailScreen(
         // (+নতুন অধ্যায়)
         // (নাম পরিবর্তন)
         // (অধ্যায় মুছুন)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Button 1: [স্মার্ট লিঙ্ক ম্যাপিং (অধ্যায়)]
-            Button(
-                onClick = {
-                    executeProtectedAction("স্মার্ট লিঙ্ক ম্যাপিং (অধ্যায়)") {
-                        showVideoMappingDialog = true
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BlueBrand),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("btn_smart_mapping_chapter")
+        if (!adminHidden) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(imageVector = Icons.Default.Link, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("স্মার্ট লিঙ্ক ম্যাপিং (অধ্যায়)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                if (!isAdminUnlocked) {
+                // Button 1: [স্মার্ট লিঙ্ক ম্যাপিং (অধ্যায়)]
+                Button(
+                    onClick = {
+                        executeProtectedAction("স্মার্ট লিঙ্ক ম্যাপিং (অধ্যায়)") {
+                            showVideoMappingDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BlueBrand),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_smart_mapping_chapter")
+                ) {
+                    Icon(imageVector = Icons.Default.Link, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = Color.White.copy(alpha = 0.8f))
+                    Text("স্মার্ট লিঙ্ক ম্যাপিং (অধ্যায়)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (!isAdminUnlocked) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = Color.White.copy(alpha = 0.8f))
+                    }
                 }
-            }
 
-            // Button 2: [স্মার্ট লিঙ্ক ম্যাপিং Lecture Sheet]
-            Button(
-                onClick = {
-                    executeProtectedAction("স্মার্ট লিঙ্ক ম্যাপিং Lecture Sheet") {
-                        showSheetMappingDialog = true
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("btn_smart_mapping_sheet")
-            ) {
-                Icon(imageVector = Icons.Default.Description, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("স্মার্ট লিঙ্ক ম্যাপিং Lecture Sheet", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                if (!isAdminUnlocked) {
+                // Button 2: [স্মার্ট লিঙ্ক ম্যাপিং Lecture Sheet]
+                Button(
+                    onClick = {
+                        executeProtectedAction("স্মার্ট লিঙ্ক ম্যাপিং Lecture Sheet") {
+                            showSheetMappingDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_smart_mapping_sheet")
+                ) {
+                    Icon(imageVector = Icons.Default.Description, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = Color.White.copy(alpha = 0.8f))
+                    Text("স্মার্ট লিঙ্ক ম্যাপিং Lecture Sheet", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (!isAdminUnlocked) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = Color.White.copy(alpha = 0.8f))
+                    }
                 }
-            }
 
-            // Button 3: [টাইটেল ম্যাপিং] (Requirement 3)
-            Button(
-                onClick = {
-                    executeProtectedAction("টাইটেল ম্যাপিং") {
-                        showTitleMappingDialog = true
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B5CF6)),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("btn_smart_mapping_title")
-            ) {
-                Icon(imageVector = Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color.White)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("টাইটেল ম্যাপিং", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                if (!isAdminUnlocked) {
+                // Button 3: [টাইটেল ম্যাপিং] (Requirement 3)
+                Button(
+                    onClick = {
+                        executeProtectedAction("টাইটেল ম্যাপিং") {
+                            showTitleMappingDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B5CF6)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_smart_mapping_title")
+                ) {
+                    Icon(imageVector = Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color.White)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = Color.White.copy(alpha = 0.8f))
+                    Text("টাইটেল ম্যাপিং", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    if (!isAdminUnlocked) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp), tint = Color.White.copy(alpha = 0.8f))
+                    }
                 }
-            }
 
-            // Button 4: (+নতুন অধ্যায়)
-            OutlinedButton(
-                onClick = {
-                    executeProtectedAction("+নতুন অধ্যায়") {
-                        showAddChapterDialog = true
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("btn_add_chapter")
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = EmeraldBrand)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("+নতুন অধ্যায়", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = EmeraldBrand)
-                if (!isAdminUnlocked) {
+                // Button 4: (+নতুন অধ্যায়)
+                OutlinedButton(
+                    onClick = {
+                        executeProtectedAction("+নতুন অধ্যায়") {
+                            showAddChapterDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_add_chapter")
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = EmeraldBrand)
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp))
+                    Text("+নতুন অধ্যায়", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = EmeraldBrand)
+                    if (!isAdminUnlocked) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp))
+                    }
                 }
-            }
 
-            // Button 5: (নাম পরিবর্তন)
-            OutlinedButton(
-                onClick = {
-                    executeProtectedAction("নাম পরিবর্তন") {
-                        showRenameChapterDialog = true
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("btn_rename_chapter")
-            ) {
-                Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("নাম পরিবর্তন", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                if (!isAdminUnlocked) {
+                // Button 5: (নাম পরিবর্তন)
+                OutlinedButton(
+                    onClick = {
+                        executeProtectedAction("নাম পরিবর্তন") {
+                            showRenameChapterDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_rename_chapter")
+                ) {
+                    Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp))
+                    Text("নাম পরিবর্তন", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    if (!isAdminUnlocked) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp))
+                    }
                 }
-            }
 
-            // Button 6: (অধ্যায় মুছুন)
-            OutlinedButton(
-                onClick = {
-                    executeProtectedAction("অধ্যায় মুছুন") {
-                        showDeleteConfirmDialog = true
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("btn_delete_chapter")
-            ) {
-                Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("অধ্যায় মুছুন", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                if (!isAdminUnlocked) {
+                // Button 6: (অধ্যায় মুছুন)
+                OutlinedButton(
+                    onClick = {
+                        executeProtectedAction("অধ্যায় মুছুন") {
+                            showDeleteConfirmDialog = true
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("btn_delete_chapter")
+                ) {
+                    Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp))
+                    Text("অধ্যায় মুছুন", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    if (!isAdminUnlocked) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(imageVector = Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(11.dp))
+                    }
                 }
             }
         }
@@ -490,25 +497,27 @@ fun SubjectDetailScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Delete All Button (Requirement 1 - password protected with hasib99)
-            OutlinedButton(
-                onClick = {
-                    pendingAdminAction = "সব লেকচার মুছুন"
-                },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(32.dp)
-                    .testTag("btn_delete_all_lectures")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DeleteOutline,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("মুছুন", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (!adminHidden) {
+                // Delete All Button (Requirement 1 - password protected with hasib99)
+                OutlinedButton(
+                    onClick = {
+                        pendingAdminAction = "সব লেকচার মুছুন"
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .testTag("btn_delete_all_lectures")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("মুছুন", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -536,11 +545,47 @@ fun SubjectDetailScreen(
                     .padding(32.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = if (allLectures.isEmpty()) "কোন লেকচার পাওয়া যায়নি।" else "অনুসন্ধানে কোন লেকচার পাওয়া যায়নি।",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
-                )
+                if (allLectures.isEmpty()) {
+                    // এই অধ্যায়ে এখনো কোনো লেকচার/ক্লাস যোগ হয়নি
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = EmeraldBrand.copy(alpha = 0.12f),
+                            modifier = Modifier.size(84.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.VideoLibrary,
+                                    contentDescription = null,
+                                    tint = EmeraldBrand,
+                                    modifier = Modifier.size(42.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = "এই অধ্যায় কোন ক্লাসে add হয়নি",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (!adminHidden) Text(
+                            text = "উপরের \"স্মার্ট লিঙ্ক ম্যাপিং\" বাটন দিয়ে ভিডিও লিংক যোগ করলে লেকচারগুলো এখানে দেখা যাবে।",
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "অনুসন্ধানে কোন লেকচার পাওয়া যায়নি।",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -565,13 +610,35 @@ fun SubjectDetailScreen(
                         onToggleCompleted = {
                             onToggleCompleted(subject.id, lecture.id)
                         },
-                        onLongClick = {
-                            lectureToEditOrDelete = lecture
+                        onLongClick = if (adminHidden) null else {
+                            { lectureToEditOrDelete = lecture }
+                        },
+                        onDownloadVideo = {
+                            lectureIdToDownload = lecture.id
                         }
                     )
                 }
             }
         }
+    }
+
+    // ⋮ মেনু → ভিডিও ডাউনলোড (ব্যাকগ্রাউন্ডে চলে, নোটিফিকেশনে % / MB দেখায়)
+    val dlLecture = lectureIdToDownload?.let { id -> activeChapter?.lectures?.firstOrNull { it.id == id } }
+    if (dlLecture != null) {
+        com.example.ui.components.DownloadDialog(
+            lecture = dlLecture,
+            subjectId = subject.id,
+            subjectName = subject.name,
+            chapterName = activeChapter?.name ?: "",
+            onDismiss = { lectureIdToDownload = null },
+            onPlayOffline = {
+                lectureIdToDownload = null
+                onPlayLecture(subject.id, subject.name, activeChapter?.name ?: "", dlLecture)
+            },
+            onDeleteVideo = {
+                onDeleteDownloadedVideo(subject.id, dlLecture.id)
+            }
+        )
     }
 
     // Long Press: Edit Title and Delete Single Lecture Dialog (Requirement 2)

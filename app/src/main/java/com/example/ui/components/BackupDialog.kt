@@ -158,7 +158,7 @@ fun BackupDialog(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "লোকাল স্টোরেজ ও ব্যাকআপ ফাইল",
+                            text = "সব প্রোফাইলের (Main, FRB'24, FRB'25, FRB'26...) ডেটা একটি .json ফাইলে",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
