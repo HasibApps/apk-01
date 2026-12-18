@@ -32,7 +32,7 @@ https://github.com/HasibApps/apk-01/releases/download/v10.0.0/Study-Tracker-v10.
 | **ABI** | arm64-v8a (64-bit ফোন) |
 | **সর্বনিম্ন Android** | 7.0 (API 24) |
 | **Target / Compile SDK** | 36 |
-| **সাইজ** | ≈ 60 MB |
+| **সাইজ** | ≈ 59 MB (61,832,671 bytes) |
 | **ফাইল** | `Study-Tracker-v10.0.0-arm64-v8a.apk` |
 | **সাইনিং SHA-1** | `3F:16:6F:5C:8B:8A:B4:9B:71:18:15:6E:E6:94:C1:DF:7A:7A:5C:E1` |
 | **সোর্স** | `Study_App_YTDL_v10_12-18.zip` |
