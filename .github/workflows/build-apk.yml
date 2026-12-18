@@ -54,13 +54,23 @@ jobs:
             echo "::error::debug.keystore পাওয়া যায়নি (repo root বা keystore/debug.keystore.b64)"
             exit 1
           fi
-          KS_SHA1=$(keytool -list -v -keystore debug.keystore -storepass android 2>/dev/null \
-            | grep -iE "^ *SHA1: " | head -1 | awk '{print $2}' | tr 'a-f' 'A-F' | tr -d '\r')
+          KS_SHA1=""
+          FP='([0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}'
+          # ১) keytool (যেকোনো JDK ফরম্যাট — লেবেল/ইনডেন্ট যেমনই হোক)
+          KT_OUT=$(keytool -list -v -keystore debug.keystore -storepass android 2>&1 || true)
+          KS_SHA1=$(printf '%s' "$KT_OUT" | grep -i "SHA1" | grep -oE "$FP" | head -1 | tr 'a-f' 'A-F')
+          # ২) openssl fallback (PKCS12)
+          if [ -z "$KS_SHA1" ]; then
+            KS_SHA1=$(openssl pkcs12 -in debug.keystore -passin pass:android -nokeys -clcerts 2>/dev/null \
+              | openssl x509 -noout -fingerprint -sha1 2>/dev/null | grep -oE "$FP" | head -1 | tr 'a-f' 'A-F')
+          fi
+          if [ -z "$KS_SHA1" ]; then
+            DBG=$(printf '%s' "$KT_OUT" | head -6 | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error::keytool/openssl থেকে SHA-1 পাওয়া যায়নি। keytool আউটপুট: $DBG"
+            exit 1
+          fi
           echo "Keystore SHA-1 : $KS_SHA1"
           echo "Expected  SHA-1: $EXPECTED_SHA1"
-          if [ -z "$KS_SHA1" ]; then
-            echo "::error::keytool থেকে SHA-1 পাওয়া যায়নি"; exit 1
-          fi
           if [ "$KS_SHA1" != "$EXPECTED_SHA1" ]; then
             echo "::error::কিস্টোরের SHA-1 মেলেনি! zip এর কিস্টোর ব্যবহার করা হয়নি।"
             exit 1
@@ -96,7 +106,7 @@ jobs:
 
           # ১) সাইনিং সার্টিফিকেটের SHA-1 একই কিনা — কঠোর যাচাই
           APK_SHA1=$("$BT/apksigner" verify --print-certs "$APK" 2>/dev/null \
-            | grep -i "SHA-1 digest" | head -1 | sed 's/.*: //' | tr 'a-f' 'A-F' | tr -d '\r')
+            | grep -i "SHA-1 digest" | grep -oE "$FP" | head -1 | tr 'a-f' 'A-F')
           echo "APK signature SHA-1 : $APK_SHA1"
           echo "Expected        SHA-1: $EXPECTED_SHA1"
           if [ "$APK_SHA1" != "$EXPECTED_SHA1" ]; then
