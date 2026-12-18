@@ -105,12 +105,16 @@ jobs:
           SO=$(unzip -l "$APK" | grep -oE "lib/[^/]+/" | cut -d/ -f2 | sort -u | tr '\n' ' ')
 
           # ১) সাইনিং সার্টিফিকেটের SHA-1 একই কিনা — কঠোর যাচাই
-          APK_SHA1=$("$BT/apksigner" verify --print-certs "$APK" 2>/dev/null \
-            | grep -i "SHA-1 digest" | grep -oE "$FP" | head -1 | tr 'a-f' 'A-F')
+          SIG_OUT=$("$BT/apksigner" verify --print-certs "$APK" 2>/dev/null)
+          APK_SHA1=$(printf '%s' "$SIG_OUT" | grep -i "SHA-1 digest" | head -1 \
+            | grep -oE "([0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{40}" \
+            | head -1 | tr -d ':' | tr 'a-f' 'A-F')
+          EXP_SHA1_NORM=$(printf '%s' "$EXPECTED_SHA1" | tr -d ':' | tr 'a-f' 'A-F')
           echo "APK signature SHA-1 : $APK_SHA1"
-          echo "Expected        SHA-1: $EXPECTED_SHA1"
-          if [ "$APK_SHA1" != "$EXPECTED_SHA1" ]; then
-            echo "::error::APK সাইনিং SHA-1 মেলেনি — এই বিল্ড রিলিজ হবে না!"
+          echo "Expected        SHA-1: $EXP_SHA1_NORM"
+          if [ "$APK_SHA1" != "$EXP_SHA1_NORM" ]; then
+            DBG=$(printf '%s' "$SIG_OUT" | head -6 | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error::APK সাইনিং SHA-1 মেলেনি — এই বিল্ড রিলিজ হবে না! apksigner: $DBG"
             exit 1
           fi
 
